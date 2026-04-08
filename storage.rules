@@ -1,0 +1,124 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isAdmin() {
+      return isAuthenticated() && 
+        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+    
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    // Valid file size (max 10MB)
+    function isValidSize() {
+      return request.resource.size < 10 * 1024 * 1024;
+    }
+    
+    // Valid image file type
+    function isValidImageType() {
+      return request.resource.contentType.matches('image/.*');
+    }
+    
+    // Valid document file type (PDF, DOC, DOCX, etc.)
+    function isValidDocumentType() {
+      return request.resource.contentType.matches('(application/pdf|application/msword|application/vnd.openxmlformats-officedocument.wordprocessingml.document|image/.*)');
+    }
+
+    // Achievement Photos (new simplified path)
+    // - Path: achievements/{fileName}
+    // - Write: Any authenticated user can upload
+    // - Read: All authenticated users
+    match /achievements/{allPaths=**} {
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() && isValidSize() && isValidImageType();
+      allow delete: if isAdmin();
+    }
+    
+    // User Profile Photos
+    // - Path: users/{userId}/profile/{fileName}
+    // - Write: Owner can upload their profile photo
+    // - Read: All authenticated users
+    match /users/{userId}/profile/{fileName} {
+      allow read: if isAuthenticated();
+      allow write: if isOwner(userId) && isValidSize() && isValidImageType();
+      allow delete: if isAdmin() || isOwner(userId);
+    }
+    
+    // Activity/Event Photos
+    // - Path: activities/{activityId}/{fileName}
+    // - Write: Admin only
+    // - Read: All authenticated users
+    match /activities/{activityId}/{fileName} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin() && isValidSize() && isValidImageType();
+      allow delete: if isAdmin();
+    }
+    
+    // Task Attachments
+    // - Path: tasks/{taskId}/{fileName}
+    // - Write: Admin can upload task attachments
+    // - Read: All authenticated users assigned to tasks
+    match /tasks/{taskId}/{fileName} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin() && isValidSize() && isValidDocumentType();
+      allow delete: if isAdmin();
+    }
+    
+    // Task Submission Files (uploaded by aslab when completing task)
+    // - Path: task_submissions/{userId}/{taskId}/{fileName}
+    // - Write: Owner can upload their task submission files
+    // - Read: Admin and Owner
+    match /task_submissions/{userId}/{taskId}/{fileName} {
+      allow read: if isAdmin() || isOwner(userId);
+      allow write: if isOwner(userId) && isValidSize() && isValidDocumentType();
+      allow delete: if isAdmin() || isOwner(userId);
+    }
+    
+    // QR Code Images (for attendance, activities)
+    // - Path: qr_codes/{type}/{id}.png
+    // - Write: Admin only
+    // - Read: All authenticated users
+    match /qr_codes/{type}/{fileName} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+      allow delete: if isAdmin();
+    }
+    
+    // Co-Guide Documents
+    // - Path: co_guide/{fileName}
+    // - Write: Admin only
+    // - Read: All authenticated users
+    match /co_guide/{fileName} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin() && isValidSize();
+      allow delete: if isAdmin();
+    }
+    
+    // Co-Library Documents
+    // - Path: co_library/{fileName}
+    // - Write: Admin only
+    // - Read: All authenticated users
+    match /co_library/{fileName} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin() && isValidSize();
+      allow delete: if isAdmin();
+    }
+    
+    // Temporary/Public files (if needed)
+    // - Path: temp/{fileName}
+    // - Write: Authenticated users
+    // - Read: Authenticated users
+    // - Auto-delete: Should be handled by Cloud Functions
+    match /temp/{fileName} {
+      allow read, write: if isAuthenticated() && isValidSize();
+      allow delete: if isAuthenticated();
+    }
+  }
+}

@@ -1,0 +1,157 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // --- Helper Functions ---
+    
+    // Check if user is signed in
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    // Check if user is accessing their own data
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    // Check if user has 'admin' role in their profile
+    function isAdmin() {
+      return isAuthenticated() && 
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+    
+    // Check if user is assigned to a task
+    function isAssignedToTask(taskData) {
+      return isAuthenticated() && request.auth.uid in taskData.assignedTo;
+    }
+    
+    // Check if user is reviewer of a task
+    function isReviewer(taskData) {
+      return isAuthenticated() && request.auth.uid == taskData.assignedReviewer;
+    }
+
+    // --- Collection Rules ---
+
+    // Users Collection
+    // - Create: Admin only (using secondary Firebase app)
+    // - Read: User can read own profile, Admin can read all
+    // - Update: User can update own profile, Admin can update all
+    // - Delete: Admin only
+    match /users/{userId} {
+      allow create: if isAdmin();
+      allow read: if isOwner(userId) || isAdmin();
+      allow update: if isOwner(userId) || isAdmin();
+      allow delete: if isAdmin();
+      allow list: if isAdmin(); // Admin can list all users
+    }
+
+    // Activities Collection
+    // - Read: All authenticated users can see activities
+    // - Write (create, update, delete): Admin only
+    match /activities/{activityId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+      allow list: if isAuthenticated();
+    }
+    
+    // Activity Attendees Collection
+    // - Read: Admin can read all, users can read their own
+    // - Create: Authenticated users can scan QR and mark attendance
+    // - Update/Delete: Admin only
+    match /activity_attendees/{attendeeId} {
+      allow read: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAdmin();
+      allow list: if isAdmin();
+    }
+
+    // Tasks Collection
+    // - Read: Authenticated users can see tasks they're assigned to or reviewing
+    // - Create/Delete: Admin only
+    // - Update: Admin OR Assigned user/Reviewer (can update status)
+    match /tasks/{taskId} {
+      allow read: if isAuthenticated() && (
+        isAdmin() || 
+        isAssignedToTask(resource.data) || 
+        isReviewer(resource.data)
+      );
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (
+        isAuthenticated() && 
+        (isAssignedToTask(resource.data) || isReviewer(resource.data)) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+      );
+      allow list: if isAdmin();
+    }
+
+    // Attendance Logs Collection (Daily Check-in/Check-out)
+    // - Read: Admin can read all, users can read their own
+    // - Create: User can create their own check-in
+    // - Update: User can update their own (for check-out), Admin can update all
+    // - Delete: Admin only
+    match /attendance_logs/{logId} {
+      allow read: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow update: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow delete: if isAdmin();
+      allow list: if isAdmin();
+    }
+    
+    // Attendance QR Collection (for generating check-in/check-out QR codes)
+    // - Read: All authenticated users need to read to validate QR
+    // - Write: Admin only
+    match /attendance_qr/{qrId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    // Achievements Collection
+    // - Read: Admin can read all, users can read their own submissions
+    // - Create: Authenticated users can submit their achievements
+    // - Update: Admin can update (approve/reject), Owner can update draft
+    // - Delete: Admin or Owner
+    match /achievements/{achievementId} {
+      allow read: if isAdmin() || (isAuthenticated() && resource.data.submittedBy == request.auth.uid);
+      allow create: if isAuthenticated() && request.resource.data.submittedBy == request.auth.uid;
+      allow update: if isAdmin() || (
+        isAuthenticated() && 
+        resource.data.submittedBy == request.auth.uid &&
+        resource.data.status == 'draft'
+      );
+      allow delete: if isAdmin() || (isAuthenticated() && resource.data.submittedBy == request.auth.uid);
+      allow list: if isAdmin();
+    }
+    
+    // Credentials Collection (for WhatsApp API, etc.)
+    // - Read: Admin only (to send notifications)
+    // - Write: Admin only
+    match /credentials/{credentialId} {
+      allow read, write: if isAdmin();
+    }
+    
+    // Co-Guide Documents Collection
+    // - Read: All authenticated users can read
+    // - Write: Admin only
+    match /co_guide_documents/{documentId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+      allow list: if isAuthenticated();
+    }
+    
+    // Co-Library Documents Collection
+    // - Read: All authenticated users can read
+    // - Write: Admin only
+    match /co_library_documents/{documentId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+      allow list: if isAuthenticated();
+    }
+    
+    // Allow read access to public/system collections if needed
+    // match /app_settings/{document=**} {
+    //   allow read: if isAuthenticated();
+    //   allow write: if isAdmin();
+    // }
+  }
+}
